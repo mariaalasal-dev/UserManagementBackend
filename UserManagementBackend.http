@@ -1,0 +1,6 @@
+@UserManagementBackend_HostAddress = http://localhost:5017
+
+GET {{UserManagementBackend_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

@@ -1,0 +1,42 @@
+## Visual Studio ##
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.vscode/
+
+## Build results ##
+bin/
+obj/
+Debug/
+Release/
+x64/
+x86/
+
+## Rider ##
+.idea/
+
+## NuGet ##
+*.nupkg
+packages/
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+## ASP.NET ##
+App_Data/
+*.log
+*.vsidx
+
+## Others ##
+*.DS_Store
+*.backup
+*.tmp
+*.swp
+*.bak
+*.orig
+*.rej
+*.sublime-project
+*.sublime-workspace
