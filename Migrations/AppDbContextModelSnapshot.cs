@@ -26,6 +26,9 @@ namespace UserManagementBackend.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("ExternalId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -79,11 +82,9 @@ namespace UserManagementBackend.Migrations
                                         .HasColumnType("INTEGER");
 
                                     b2.Property<string>("Lat")
-                                        .IsRequired()
                                         .HasColumnType("TEXT");
 
                                     b2.Property<string>("Lng")
-                                        .IsRequired()
                                         .HasColumnType("TEXT");
 
                                     b2.HasKey("AddressUserId");

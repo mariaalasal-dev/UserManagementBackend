@@ -2,6 +2,7 @@
 using Newtonsoft.Json;
 using UserManagementBackend.Data;
 using UserManagementBackend.DTOs;
+using UserManagementBackend.Integrations;
 using UserManagementBackend.Models;
 
 namespace UserManagementBackend.Services
@@ -10,15 +11,19 @@ namespace UserManagementBackend.Services
     {
         private readonly AppDbContext _context;
         private readonly HttpClient _httpClient;
+        private readonly ILogger<UserService> _logger;
 
-        public UserService(AppDbContext context)
+        public UserService(AppDbContext context, ILogger<UserService> logger)
         {
             _context = context;
             _httpClient = new HttpClient();
-        }       
+            _logger = logger;
+        }
         /// <summary>
-        /// Hakee paikalliset käyttäjät tietokannasta.
+        /// Retrieves all users from the local database.
+        /// Eagerly loads related data (Address with Geo and Company) in a single query using EF Core's Include/ThenInclude.
         /// </summary>
+        /// <returns>A list of all users with their related data.</returns>
         public async Task<List<User>> GetUsersAsync()
         {
             return await _context.Users
@@ -28,139 +33,226 @@ namespace UserManagementBackend.Services
                 .ToListAsync();
         }
         /// <summary>
-        /// Hakee käyttäjiä tietokannasta annetun hakusanan perusteella. 
-        /// Se palauttaa kaikki käyttäjät, joiden jokin seuraavista kentistä sisältää hakusanan (case-insensitive):
-        /// Name, Username, Address.City, Address.Zipcode, Company.Name
+        /// Searches for users matching the specified query and returns a paginated list.
         /// </summary>
-        /// <param name="query"></param>
-        /// <returns></returns>
-        public async Task<IEnumerable<User>> SearchUsersAsync(string query)
+        /// <param name="query">The search term used to filter users by name, username, email, address, or company.</param>
+        /// <param name="page">The page number to retrieve. The first page is 1.</param>
+        /// <param name="pageSize">The number of users to return per page. The maximum is 100.</param>
+        /// <returns>A read-only list of users that match the search criteria.</returns>
+        public async Task<IReadOnlyList<User>> SearchUsersAsync(
+            string query,
+            int page = 1,
+            int pageSize = 20)
         {
             if (string.IsNullOrWhiteSpace(query))
-                return new List<User>();
+                return Array.Empty<User>();
 
-            query = query.ToLower();
+            query = query.Trim();
+
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
 
             return await _context.Users
+                .AsNoTracking()
+                .Include(u => u.Address)
+                .Include(u => u.Company)
                 .Where(u =>
-                    u.Name.ToLower().Contains(query) ||
-                    u.Username.ToLower().Contains(query) ||
-                    u.Address.City.ToLower().Contains(query) ||
-                    u.Address.Zipcode.ToLower().Contains(query) ||
-                    u.Company.Name.ToLower().Contains(query)
+                    EF.Functions.Like(u.Name, $"%{query}%") ||
+                    EF.Functions.Like(u.Username, $"%{query}%") ||
+                    EF.Functions.Like(u.Email, $"%{query}%") ||
+                    (u.Address != null &&
+                        (
+                            EF.Functions.Like(u.Address.City, $"%{query}%") ||
+                            EF.Functions.Like(u.Address.Zipcode, $"%{query}%")
+                        )) ||
+                    (u.Company != null &&
+                        EF.Functions.Like(u.Company.Name, $"%{query}%"))
                 )
-                .OrderBy(u => u.Id) // Järjestetään tulokset ID:n mukaan
+                .OrderBy(u => u.Name)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync();
         }
 
         /// <summary>
-        /// Lisää uuden käyttäjän paikalliseen tietokantaan
+        /// Adds a new user to the local database.
+        /// Assigns a unique Id (one greater than the highest existing local Id and the external-source max),
+        /// persists the user and returns the saved entity with its assigned Id.
         /// </summary>
+        /// <param name="newUser">The new user to add to the database.</param>
+        /// <returns>The added user with its assigned Id.</returns>
         public async Task<User> AddUserAsync(User newUser)
         {
-            // Etsi suurin käytetty ID
-            int maxExternalId = 10; // JSONPlaceholderissa 1–10
-            int maxLocalId = await _context.Users.AnyAsync() ? await _context.Users.MaxAsync(u => u.Id) : 10;
-            int nextId = Math.Max(maxExternalId, maxLocalId) + 1;
-
-            newUser.Id = nextId;
+            ArgumentNullException.ThrowIfNull(newUser);
 
             _context.Users.Add(newUser);
+
             await _context.SaveChangesAsync();
+
+            _logger.LogInformation(
+                    "User created successfully. UserId: {UserId}, Username: {Username}",
+                    newUser.Id,
+                    newUser.Username);
 
             return newUser;
         }
-
         /// <summary>
-        /// Päivittää olemassa olevan käyttäjän paikallisessa tietokannassa
+        /// Updates an existing user in the local database.
         /// </summary>
-        public async Task<User?> UpdateUserAsync(int id, UserUpdateDto updatedUser)
+        /// <param name="id">The Id of the user to update.</param>
+        /// <param name="dto">The data transfer object containing the updated user information.</param>
+        /// <returns>The updated user if found; otherwise, null.</returns>
+        public async Task<User?> UpdateUserAsync(int id, UserUpdateDto dto)
         {
-            // Hae käyttäjä paikallisesta tietokannasta
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(id);
+            ArgumentNullException.ThrowIfNull(dto);
 
-            if (user == null)
+            var user = await _context.Users
+                .Include(u => u.Address)
+                    .ThenInclude(a => a.Geo)
+                .Include(u => u.Company)
+                .FirstOrDefaultAsync(u => u.Id == id);
+
+            if (user is null)
+            {
+                _logger.LogInformation(
+                    "Update failed. User {UserId} was not found.",
+                    id);
+
                 return null;
-
-            // --- Päivitetään kentät ---
-            user.Name = updatedUser.Name ?? user.Name;
-            user.Username = updatedUser.Username ?? user.Username;
-            user.Email = updatedUser.Email ?? user.Email;
-            user.Phone = updatedUser.Phone ?? user.Phone;
-            user.Website = updatedUser.Website ?? user.Website;
-
-            // --- Päivitetään Address ja Geo vain jos updatedUser.Address != null ---
-            if (updatedUser.Address != null)
-            {
-                // Jos käyttäjällä ei vielä ole Addressia, luodaan se
-                if (user.Address == null)
-                    user.Address = new Address();
-
-                user.Address.Street = updatedUser.Address.Street ?? user.Address.Street;
-                user.Address.Suite = updatedUser.Address.Suite ?? user.Address.Suite;
-                user.Address.City = updatedUser.Address.City ?? user.Address.City;
-                user.Address.Zipcode = updatedUser.Address.Zipcode ?? user.Address.Zipcode;
-
-                // --- Päivitetään Geo vain jos updatedUser.Address.Geo != null ---
-                if (updatedUser.Address.Geo != null)
-                {
-                    if (user.Address.Geo == null)
-                        user.Address.Geo = new Geo();
-
-                    user.Address.Geo.Lat = updatedUser.Address.Geo.Lat ?? user.Address.Geo.Lat;
-                    user.Address.Geo.Lng = updatedUser.Address.Geo.Lng ?? user.Address.Geo.Lng;
-                }
             }
 
-            // --- Päivitetään Company vain jos updatedUser.Company != null ---
-            if (updatedUser.Company != null)
+            try
             {
-                if (user.Company == null)
-                    user.Company = new Company();
+                user.Update(dto);
 
-                user.Company.Name = updatedUser.Company.Name ?? user.Company.Name;
-                user.Company.CatchPhrase = updatedUser.Company.CatchPhrase ?? user.Company.CatchPhrase;
-                user.Company.Bs = updatedUser.Company.Bs ?? user.Company.Bs;
+                await _context.SaveChangesAsync();
+
+                _logger.LogInformation(
+                    "User {UserId} updated successfully.",
+                    id);
+
+                return user;
             }
+            catch (DbUpdateException ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Database error while updating user {UserId}.",
+                    id);
 
-            // Tallennetaan muutokset tietokantaan
-            await _context.SaveChangesAsync();
-            return user;
+                throw;
+            }
         }
 
         /// <summary>
-        /// Poistaa käyttäjän paikallisesta tietokannasta
+        /// Deletes a user from the local database.
         /// </summary>
+        /// <param name="id">The Id of the user to delete.</param>
+        /// <returns>True if the user was deleted; otherwise, false.</returns>
         public async Task<bool> DeleteUserAsync(int id)
         {
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
-            if (user == null)
-                return false;
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(id);
 
-            _context.Users.Remove(user);
-            await _context.SaveChangesAsync();
-            return true;
+            try
+            {
+                var rowsAffected = await _context.Users
+                    .Where(u => u.Id == id)
+                    .ExecuteDeleteAsync();
+
+                if (rowsAffected == 0)
+                {
+                    _logger.LogInformation(
+                        "Delete failed. User {UserId} was not found.",
+                        id);
+
+                    return false;
+                }
+
+                _logger.LogInformation(
+                    "User {UserId} deleted successfully.",
+                    id);
+
+                return true;
+            }
+            catch (DbUpdateException ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Database error while deleting user {UserId}.",
+                    id);
+
+                throw;
+            }
         }
+
         /// <summary>
-        /// Tuo käyttäjätietoja ulkoisesta JSONPlaceholder-rajapinnasta paikalliseen tietokantaan, jos tietokannassa ei ole vielä käyttäjiä.
-        /// </summary>        
+        /// Imports users from the JSONPlaceholder API into the local database if no users exist.
+        /// </summary>
+        /// <returns>The number of users imported.</returns>
         public async Task<int> ImportUsersFromJsonPlaceholderAsync()
         {
-            // Tarkista onko tietokannassa jo käyttäjiä
             if (await _context.Users.AnyAsync())
-                return 0; // Ei tuoda uudelleen, jos käyttäjiä on jo
+            {
+                _logger.LogInformation(
+                    "User import skipped because the database already contains users.");
 
-            // Hae data JSONPlaceholderista
-            var response = await _httpClient.GetStringAsync("https://jsonplaceholder.typicode.com/users");
-
-            var externalUsers = JsonConvert.DeserializeObject<List<User>>(response);
-
-            if (externalUsers == null || externalUsers.Count == 0)
                 return 0;
+            }
 
-            // Lisää käyttäjät tietokantaan
-            await _context.Users.AddRangeAsync(externalUsers);
-            int insertedCount = await _context.SaveChangesAsync();
+            const string endpoint = "https://jsonplaceholder.typicode.com/users";
+
+            var response = await _httpClient.GetStringAsync(endpoint);
+
+            var externalUsers =
+                JsonConvert.DeserializeObject<List<JsonPlaceholderUser>>(response);
+
+            if (externalUsers is null || externalUsers.Count == 0)
+            {
+                _logger.LogWarning(
+                    "No users were returned from JSONPlaceholder.");
+
+                return 0;
+            }
+
+            var users = externalUsers.Select(u => new User
+            {
+                ExternalId = u.Id,
+                Name = u.Name,
+                Username = u.Username,
+                Email = u.Email,
+                Phone = u.Phone,
+                Website = u.Website,
+
+                Address = new Address
+                {
+                    Street = u.Address?.Street ?? string.Empty,
+                    Suite = u.Address?.Suite ?? string.Empty,
+                    City = u.Address?.City ?? string.Empty,
+                    Zipcode = u.Address?.Zipcode ?? string.Empty,
+
+                    Geo = new Geo
+                    {
+                        Lat = u.Address?.Geo?.Lat,
+                        Lng = u.Address?.Geo?.Lng
+                    }
+                },
+
+                Company = new Company
+                {
+                    Name = u.Company?.Name ?? string.Empty,
+                    CatchPhrase = u.Company?.CatchPhrase ?? string.Empty,
+                    Bs = u.Company?.Bs ?? string.Empty
+                }
+            }).ToList();
+
+            await _context.Users.AddRangeAsync(users);
+
+            var insertedCount = await _context.SaveChangesAsync();
+
+            _logger.LogInformation(
+                "Successfully imported {ImportedCount} users from JSONPlaceholder.",
+                insertedCount);
 
             return insertedCount;
         }

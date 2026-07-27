@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using UserManagementBackend.Data;
 using UserManagementBackend.Services;
+using UserManagementBackend.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -43,7 +44,7 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 //app.UseAuthorization();
-
+app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.MapControllers();
 
 app.Run();

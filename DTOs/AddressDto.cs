@@ -1,5 +1,9 @@
 ﻿namespace UserManagementBackend.DTOs
 {
+    /// <summary>
+    /// Data transfer object for updating an address.
+    /// Contains only the fields that can be updated.   
+    /// </summary>
     public class AddressDto
     {
         public string? Street { get; set; }

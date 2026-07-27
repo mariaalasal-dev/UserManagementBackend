@@ -1,9 +1,9 @@
-﻿using UserManagementBackend.Models;
-
-namespace UserManagementBackend.DTOs
-{
-    // DTO käyttäjän päivitystä varten. Se on turvallisin ja helpoin tapa tukea osittaista päivitystä.
-    // Se sisältää vain ne kentät, joita saa päivittää, eikä siinä ole [Required]-attribuutteja.
+﻿namespace UserManagementBackend.DTOs
+{    
+    /// <summary>
+    /// Data transfer object for updating a user.
+    /// Contains only the fields that can be updated.
+    /// </summary>
     public class UserUpdateDto
     {
         public string? Name { get; set; }      // Käyttäjän nimi
