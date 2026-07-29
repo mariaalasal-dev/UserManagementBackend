@@ -7,6 +7,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="UserManagementBackend.Tests\**" />
+    <Content Remove="UserManagementBackend.Tests\**" />
+    <EmbeddedResource Remove="UserManagementBackend.Tests\**" />
+    <None Remove="UserManagementBackend.Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.8" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.8">
       <PrivateAssets>all</PrivateAssets>
