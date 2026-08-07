@@ -7,7 +7,7 @@ using UserManagementBackend.Models;
 
 namespace UserManagementBackend.Services
 {
-    public class UserService
+    public class UserService : IUserService
     {
         private readonly AppDbContext _context;
         private readonly HttpClient _httpClient;

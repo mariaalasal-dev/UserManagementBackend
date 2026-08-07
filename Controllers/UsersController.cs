@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using UserManagementBackend.DTOs;
 using UserManagementBackend.Models;
 using UserManagementBackend.Services;
@@ -9,9 +10,9 @@ namespace UserManagementBackend.Controllers
     [Route("api/v1/[controller]")]
     public class UsersController : ControllerBase
     {
-        private readonly UserService _userService;
+        private readonly IUserService _userService;
 
-        public UsersController(UserService userService)
+        public UsersController(IUserService userService)
         {
             _userService = userService;
         }
@@ -139,6 +140,7 @@ namespace UserManagementBackend.Controllers
         /// <param name="id">The unique identifier of the user to delete.</param>
         /// <response code="204">User deleted successfully.</response>
         /// <response code="404">User was not found in the local database.</response>
+        ///[Authorize]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteUser(int id)
         {
